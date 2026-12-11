@@ -7,7 +7,8 @@
 """UniFi Services and Supporting Services; one rule for every service list."""
 
 from dataclasses import dataclass
-from typing import Union
+import re
+from typing import Optional, Union
 
 from ..context import Context, Environment
 from ..detect import NO_CLUSTER, NO_SERVER, SERVER_HINT
@@ -21,6 +22,8 @@ UNIFI_UNITS = [
     ("ucs-agent", "Credential Server Agent", False),
     ("unifi-directory", "UniFi Directory", False),
     ("unifi-credential-server", "Credential Server", False),
+    ("unifi-innerspace", "UniFi Innerspace", False),
+    ("unifi-identity-update", "UniFi Identity", False),
 ]
 
 
@@ -139,6 +142,14 @@ def _configured_pg(env: Environment, specs: list[ServiceSpec], rows: list[Union[
         rows.append(unknown("PostgreSQL", f"version not determinable ({env.pg_reason}) — checks skipped"))
 
 
+def unifi_network_major(ctx: Context) -> Optional[int]:
+    result = ctx.runner.run(["dpkg-query", "-W", "-f=${Version}", "unifi"])
+    if not result.ok or not result.stdout:
+        return None
+    match = re.match(r"^(\d+)", result.stdout.strip())
+    return int(match.group(1)) if match else None
+
+
 def build_supporting(ctx: Context) -> Section:
     env = ctx.environment()
     rows: list[Union[CheckResult, Fact]] = []
@@ -150,8 +161,10 @@ def build_supporting(ctx: Context) -> Section:
             rows.append(Fact(f"PostgreSQL ({inst.name})", "running, systemd unit not determinable"))
     if not env.pg_running:
         _configured_pg(env, specs, rows)
+    major = unifi_network_major(ctx)
+    if major is None or major < 11:
+        specs.append(ServiceSpec(env.mongo.unit, "MongoDB", True))
     specs += [
-        ServiceSpec(env.mongo.unit, "MongoDB", True),
         ServiceSpec("rabbitmq-server", "RabbitMQ", True),
         ServiceSpec("nginx", "nginx", True),
     ]

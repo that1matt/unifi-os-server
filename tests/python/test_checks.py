@@ -194,6 +194,50 @@ class ServicesTest(SimTestCase):
         self.assertIn("systemctl timed out after 1s", result.out)
         self.assertEqual(result.counts()[0], 0)
 
+    def test_mongodb_hidden_when_unifi_network_is_11_plus(self):
+        self.sim.set_unit("unifi-mongodb", "inactive", "static")
+        env = self.sim.environ()
+        real = Runner(config_mod.load(env), env)
+
+        def handler_v11(argv):
+            if argv[:2] == ["dpkg-query", "-W"] and argv[-1] == "unifi":
+                return ProbeResult("OK", rc=0, stdout="11.0.0-12345-1\n")
+            return real.run(argv)
+
+        rows_v11 = support.rows_of(services.build_supporting(support.make_context(self.sim, support.FakeRunner(handler_v11))))
+        self.assertNotIn("MongoDB", rows_v11)
+
+        def handler_v10(argv):
+            if argv[:2] == ["dpkg-query", "-W"] and argv[-1] == "unifi":
+                return ProbeResult("OK", rc=0, stdout="10.1.89-34117-1\n")
+            return real.run(argv)
+
+        rows_v10 = support.rows_of(services.build_supporting(support.make_context(self.sim, support.FakeRunner(handler_v10))))
+        self.assertIn("MongoDB", rows_v10)
+        self.assertEqual(rows_v10["MongoDB"].status, Status.FAIL)
+
+        from uos_diagnostics.checks import listeners
+
+        ctx_v11 = support.make_context(self.sim, support.FakeRunner(handler_v11))
+        ctx_v11.environment().mongo.port = None
+        lrows_v11 = support.rows_of(listeners.build(ctx_v11))
+        self.assertNotIn("MongoDB (internal)", lrows_v11)
+
+        ctx_v10 = support.make_context(self.sim, support.FakeRunner(handler_v10))
+        ctx_v10.environment().mongo.port = None
+        lrows_v10 = support.rows_of(listeners.build(ctx_v10))
+        self.assertIn("MongoDB (internal)", lrows_v10)
+        self.assertEqual(lrows_v10["MongoDB (internal)"].status, Status.UNKNOWN)
+
+        from uos_diagnostics.checks import volumes
+
+        vrows_v11 = support.rows_of(volumes.build(support.make_context(self.sim, support.FakeRunner(handler_v11))))
+        self.assertNotIn("MongoDB data", vrows_v11)
+        self.assertNotIn("MongoDB data dir", vrows_v11)
+
+        vrows_v10 = support.rows_of(volumes.build(support.make_context(self.sim, support.FakeRunner(handler_v10))))
+        self.assertIn("MongoDB data dir", vrows_v10)
+
     def test_existing_cluster_without_server_binaries_is_fail_in_both_sections(self):
         self.sim.remove("usr/lib/postgresql/14")
         result = self.sim.run()

@@ -13,6 +13,7 @@ from typing import Optional
 
 from ..context import VOLUMES, Context
 from ..model import SPEC_DISK_MB, CheckResult, Section, Status, fail, na, ok, unknown, warn
+from .services import unifi_network_major
 
 _DIGITS = re.compile(r"\A[0-9]+\Z")
 _DB_PATHS = {"/var/lib/mongodb": "MongoDB", "/var/lib/postgresql": "PostgreSQL"}
@@ -112,7 +113,9 @@ def _volume_row(ctx: Context, path: str, label: str) -> CheckResult:
 
 
 def build(ctx: Context) -> Section:
-    rows = [_volume_row(ctx, path, label) for path, label in VOLUMES]
+    major = unifi_network_major(ctx)
+    hide_mongo = major is not None and major >= 11
+    rows = [_volume_row(ctx, path, label) for path, label in VOLUMES if not (hide_mongo and path == "/var/lib/mongodb")]
     rows.extend(_persistence(ctx))
     return Section("Bind-Mounts & Volume Paths", rows)
 
@@ -131,7 +134,8 @@ def _real_path(ctx: Context, directory: str) -> Optional[str]:
 def _persistence(ctx: Context) -> list:
     env = ctx.environment()
     targets = []
-    if env.mongo.data_dir:
+    major = unifi_network_major(ctx)
+    if env.mongo.data_dir and (major is None or major < 11):
         targets.append(("MongoDB data dir", env.mongo.data_dir))
     if env.pg_running:
         targets.extend((f"PostgreSQL data dir ({inst.name})", inst.data_dir) for inst in env.pg_running)

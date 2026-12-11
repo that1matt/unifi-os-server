@@ -8,6 +8,7 @@
 
 from ..context import Context
 from ..model import Section, fail, ok, unknown
+from .services import unifi_network_major
 
 PORTS = [
     ("tcp", 443, "Web UI / HTTPS (host→11443)"),
@@ -55,20 +56,22 @@ def build(ctx: Context) -> Section:
                 .hint("Check which service owns this port and review its journal.")
                 .hint("If listening: verify host firewall and 'ports:' mapping in docker-compose.yaml.")
             )
-    mongo = ctx.environment().mongo
-    if not mongo.port:
-        rows.append(unknown("MongoDB (internal)", "listener port not detected — not checkable"))
-    elif mongo.pid or mongo.unit_found:
-        probe = ctx.systemd.unit(mongo.unit)
-        if mongo.pid or (probe.status == "found" and probe.state == "active"):
-            label = f"MongoDB (internal, detected from {mongo.port_source})"
-            state = "mongod is running" if mongo.pid else f"unit {mongo.unit} is active"
-            if _listening(result.stdout, "tcp", mongo.port):
-                rows.append(ok(f"{mongo.port}/tcp", label))
-            else:
-                rows.append(
-                    fail(f"{mongo.port}/tcp", f"NOT listening — {label}; {state}").hint(
-                        f"Check the MongoDB journal: journalctl -u {mongo.unit}"
+    major = unifi_network_major(ctx)
+    if major is None or major < 11:
+        mongo = ctx.environment().mongo
+        if not mongo.port:
+            rows.append(unknown("MongoDB (internal)", "listener port not detected — not checkable"))
+        elif mongo.pid or mongo.unit_found:
+            probe = ctx.systemd.unit(mongo.unit)
+            if mongo.pid or (probe.status == "found" and probe.state == "active"):
+                label = f"MongoDB (internal, detected from {mongo.port_source})"
+                state = "mongod is running" if mongo.pid else f"unit {mongo.unit} is active"
+                if _listening(result.stdout, "tcp", mongo.port):
+                    rows.append(ok(f"{mongo.port}/tcp", label))
+                else:
+                    rows.append(
+                        fail(f"{mongo.port}/tcp", f"NOT listening — {label}; {state}").hint(
+                            f"Check the MongoDB journal: journalctl -u {mongo.unit}"
+                        )
                     )
-                )
     return Section("Network Listeners", rows)
